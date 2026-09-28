@@ -35,8 +35,7 @@ fi
 eval "$(bash "$COMMON_PIN_HELPER" --invoke init-component-context "$COMMON_PIN_HELPER" "$@")"
 
 # Preferred versions (from original qemu.sh)
-readonly QEMU_VERSION="4:9.1.0+git20260114-ppa1-noble5"
-
+readonly QEMU_VERSION="4:9.1.0+git20260520-ppa1-noble6"
 # QEMU package names for priority and installation
 readonly QEMU_PACKAGES=(
 	"qemu-block-extra"

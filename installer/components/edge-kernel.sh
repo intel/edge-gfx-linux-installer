@@ -35,8 +35,7 @@ fi
 eval "$(bash "$COMMON_PIN_HELPER" --invoke init-component-context "$COMMON_PIN_HELPER" "$@")"
 
 # Target Intel kernel train.
-readonly EDGE_KERNEL_VERSION="260427t075939z-r2"
-
+readonly EDGE_KERNEL_VERSION="260713t060441z-r2"
 # Candidate package names for apt-based installation. Some repos publish
 # meta-package names while others publish direct image/header names.
 readonly EDGE_KERNEL_APT_PACKAGES=(

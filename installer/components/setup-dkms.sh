@@ -72,6 +72,22 @@ update_sriov_submodule() {
 	log_success "sriov-dkms submodule is available with scripts"
 }
 
+# Surfaces the actual compiler error from make.log instead of DKMS's generic
+# "Bad return status" so build failures are diagnosable without spelunking.
+dump_make_log_and_die() {
+	local make_log="$1"
+
+	if [[ -r "$make_log" ]]; then
+		log_error "DKMS build failed; tail of $make_log:"
+		tail -n 60 "$make_log" >&2
+	elif [[ $EUID -ne 0 ]] && sudo test -r "$make_log" 2>/dev/null; then
+		log_error "DKMS build failed; tail of $make_log:"
+		sudo tail -n 60 "$make_log" >&2
+	fi
+
+	die "dkms build failed for module (see log above): $make_log"
+}
+
 ensure_dkms_installed() {
 	if command -v dkms >/dev/null 2>&1; then
 		return 0
@@ -96,7 +112,10 @@ build_dkms_module() {
 	local target_kernel_release="$2"
 	local module_name="edge-gfx-dkms"
 	local i915_mod_path
-	local expected_mod_path="/lib/modules/${target_kernel_release}/updates/dkms/i915.ko"
+	local xe_mod_path
+	local expected_i915_path="/lib/modules/${target_kernel_release}/updates/dkms/i915.ko"
+	local expected_xe_path="/lib/modules/${target_kernel_release}/updates/dkms/xe.ko"
+	local make_log="/var/lib/dkms/${module_name}/${module_version}/build/make.log"
 
 	log_step "Running DKMS build for module ${module_name}, version ${module_version}, kernel ${target_kernel_release}"
 
@@ -108,26 +127,32 @@ build_dkms_module() {
 			run_cmd "dkms remove -m '$module_name' -v '$module_version' --all || true"
 		fi
 		run_cmd "dkms add '$SRIOV_DKMS_DIR'"
-		run_cmd "dkms build -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
+		dkms build -m "$module_name" -v "$module_version" -k "$target_kernel_release" || dump_make_log_and_die "$make_log"
 		run_cmd "dkms install -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
 		i915_mod_path="$(modinfo -k "$target_kernel_release" -F filename i915)"
+		xe_mod_path="$(modinfo -k "$target_kernel_release" -F filename xe)"
 	else
 		if sudo dkms status -m "$module_name" -v "$module_version" >/dev/null 2>&1; then
 			run_cmd "sudo dkms remove -m '$module_name' -v '$module_version' --all || true"
 		fi
 		run_cmd "sudo dkms add '$SRIOV_DKMS_DIR'"
-		run_cmd "sudo dkms build -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
+		sudo dkms build -m "$module_name" -v "$module_version" -k "$target_kernel_release" || dump_make_log_and_die "$make_log"
 		run_cmd "sudo dkms install -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
 		i915_mod_path="$(sudo modinfo -k "$target_kernel_release" -F filename i915)"
+		xe_mod_path="$(sudo modinfo -k "$target_kernel_release" -F filename xe)"
 	fi
 	popd >/dev/null
 
-	if [[ "$i915_mod_path" != "$expected_mod_path" ]]; then
-		die "i915 module path verification failed. Expected: $expected_mod_path, Got: $i915_mod_path"
+	if [[ "$i915_mod_path" != "$expected_i915_path" ]]; then
+		die "i915 module path verification failed. Expected: $expected_i915_path, Got: $i915_mod_path"
+	fi
+
+	if [[ "$xe_mod_path" != "$expected_xe_path" ]]; then
+		die "xe module path verification failed. Expected: $expected_xe_path, Got: $xe_mod_path"
 	fi
 
 	log_success "DKMS build completed for ${module_name} version ${module_version} on kernel ${target_kernel_release}"
-	log_success "DKMS install completed and verified: $i915_mod_path"
+	log_success "DKMS install completed and verified: $i915_mod_path, $xe_mod_path"
 }
 
 main() {

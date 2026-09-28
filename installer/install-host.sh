@@ -164,15 +164,19 @@ install_OCL_packages() {
     log "INFO" "Downloading OpenCL packages to: $tmp_dir"
 
     local urls=(
-        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.32.7/intel-igc-core-2_2.32.7+21184_amd64.deb"
-        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.32.7/intel-igc-opencl-2_2.32.7+21184_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.14.37833.4/intel-ocloc_26.14.37833.4-0_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.14.37833.4/intel-opencl-icd_26.14.37833.4-0_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.14.37833.4/libze-intel-gpu1_26.14.37833.4-0_amd64.deb"
+        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.40.13/intel-igc-core-2_2.40.13+22418_amd64.deb"
+        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.40.13/intel-igc-opencl-2_2.40.13+22418_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/intel-ocloc_26.31.39395.13-0_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/intel-opencl-icd_26.31.39395.13-0_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/libze-intel-gpu1_26.31.39395.13-0_amd64.deb"
     )
 
+    local curl_opts=(-fsSL --retry 5 --retry-delay 10 --retry-all-errors)
+    # corporate proxies do SSL inspection; -k is needed when any proxy is active
+    [[ -n "${PROXY_URL:-}${https_proxy:-}${HTTPS_PROXY:-}" ]] && curl_opts+=(-k)
+
     for url in "${urls[@]}"; do
-        if ! wget -q --show-progress -P "$tmp_dir" "$url"; then
+        if ! curl "${curl_opts[@]}" -O --output-dir "$tmp_dir" "$url"; then
             log "ERROR" "Failed to download: $url"
             rm -rf "$tmp_dir"
             return 1
@@ -271,9 +275,9 @@ run_virtualization_setup() {
         sriov_args+=("--automated")
     fi
 
-	if [[ "$package_source" == "edge" ]]; then
-		sriov_args+=("--edge")
-	fi
+    if [[ "$package_source" == "edge" ]]; then
+        sriov_args+=("--edge")
+    fi
 
     if [[ -n "$PROXY_URL" ]]; then
         sriov_args+=("--proxy" "$PROXY_URL")

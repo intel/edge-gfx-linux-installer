@@ -14,7 +14,7 @@ PACKAGE_SOURCE_EXPLICIT=false
 SKIP_PPA=false
 
 # Verification of intel Edge Components
-readonly LINUX_FIRMWARE_VER="20240318.git3b128b60-0.2.27-1ppa1-noble1"
+readonly LINUX_FIRMWARE_VER="20240318.git3b128b60-0.2.27-1ppa1-noble4"
 readonly LINUX_FIRMWARE_PACKAGES=(
 	"linux-firmware"
 )
@@ -33,12 +33,12 @@ readonly WESTON_PACKAGES=(
 	"weston"
 )
 
-readonly GMMLIB_VER="22.9.0-1ppa1~noble1"
+readonly GMMLIB_VER="22.10.0-1ppa1~noble2"
 readonly GMMLIB_PACKAGES=(
 	"libigdgmm12"
 	"libigdgmm-dev"
 )
-readonly LIBVA_VER="2.23.0-1ppa1~noble1"
+readonly LIBVA_VER="2.23.0-1ppa1~noble3"
 readonly LIBVA_PACKAGES=(
 	"libva-dev"
 	"libva-drm2"
@@ -54,12 +54,12 @@ readonly LIBVA_UTILS_PACKAGES=(
 	"vainfo"
 )
 
-readonly MEDIA_DRIVER_NON_FREE_VER="25.4.6-1ppa1~noble2"
+readonly MEDIA_DRIVER_NON_FREE_VER="26.2.2-1ppa1~noble1"
 readonly MEDIA_DRIVER_NON_FREE_PACKAGES=(
 	"intel-media-va-driver-non-free"
 )
 
-readonly LIBVPL_VER="1:2.16.0-1ppa1~noble1"
+readonly LIBVPL_VER="1:2.16.2-1ppa1~noble1"
 readonly LIBVPL_PACKAGES=(
 	"libvpl-dev"
 	"libvpl2"
@@ -71,13 +71,13 @@ readonly LIBVPL_TOOL_PACKAGES=(
 	"libvpl-tools"
 )
 
-readonly LIBMFX_VER="25.4.6-1ppa1~noble2"
+readonly LIBMFX_VER="26.2.2-1ppa1~noble1"
 readonly LIBMFX_PACKAGES=(
 	"libmfx-gen-dev"
 	"libmfx-gen1.2"
 )
 
-readonly MESA_VER="25.3.4-1ppa1~noble1"
+readonly MESA_VER="26.0.3-1ppa1~noble1"
 readonly MESA_PACKAGES=(
 	"libegl-mesa0"
 	"libegl1-mesa-dev"
@@ -115,7 +115,7 @@ readonly GSTREAMER_BASE_PACKAGES=(
 	"libgstreamer-plugins-base1.0-dev"
 )
 
-readonly GSTREAMER_BAD_VER="1.26.10-1ppa1~noble3"
+readonly GSTREAMER_BAD_VER="1.26.10-1ppa1~noble5"
 readonly GSTREAMER_BAD_PACKAGES=(
 	"gir1.2-gst-plugins-bad-1.0"
 	"gstreamer1.0-opencv"
@@ -439,6 +439,7 @@ main() {
 	fi
 
 	# shellcheck source=installer/components/common-helper.sh
+	# shellcheck disable=SC1091
 	source "$COMMON_HELPER"
 
 	parse_baremetal_args "$@"
