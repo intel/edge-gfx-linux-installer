@@ -1,0 +1,28 @@
+name: ShellCheck
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck
+        run: command -v shellcheck >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y shellcheck)
+
+      # Submodules carry their own CI; only the installer scripts are checked here.
+      - name: Run shellcheck
+        run: |
+          shellcheck --version
+          find installer -name '*.sh' -print0 | xargs -0 shellcheck -S warning

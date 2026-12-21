@@ -64,7 +64,7 @@ show_usage() {
     echo "  virtualization-dkms   - Install baseline packages plus Graphics SR-IOV virtualization components (QEMU, SPICE, Mutter) with DKMS-based kernel module support"
     echo ""
     echo "Options:"
-    echo "  --proxy URL    - Optional proxy server URL (e.g., http://proxy-example:xxx)"
+    echo "  --proxy URL    - Optional proxy server URL (e.g., http://proxy.example.com:911)"
     echo "  --config TYPE  - Optional SR-IOV config override for virtualization mode"
     echo "                    Valid: sriov_i915 | sriov_xe | baremetal"
     echo "  --automated    - Run non-interactively and skip reboot prompt handling"
@@ -81,7 +81,7 @@ show_usage() {
     echo "  $0 virtualization --config baremetal                  # Force baremetal config"
     echo "  $0 virtualization --config sriov_xe                   # Force guest SR-IOV Xe config"
     echo "  $0 virtualization --automated                         # Non-interactive guest provisioning"
-    echo "  $0 virtualization --edge --skip-dkms-hooks            # Rerun without DKMS auto-hook during kernel install"
+    echo "  $0 virtualization --skip-dkms-hooks                   # Rerun without DKMS auto-hook during kernel install"
     echo "  $0 virtualization-dkms --config baremetal             # Virtualization packages with DKMS support and forced baremetal config"
     echo "  $0 virtualization-dkms --config sriov_xe              # Virtualization packages with DKMS support and forced SR-IOV Xe config"
     echo "  $0 virtualization-dkms --automated                    # Virtualization packages with DKMS support and non-interactive guest provisioning"
@@ -111,6 +111,48 @@ run_script() {
         log "ERROR" "$script_name failed with exit code $?"
         return 1
     fi
+}
+
+persist_env_vars_to_etc_environment() {
+    # Usage: persist_env_vars_to_etc_environment KEY1 VALUE1 [KEY2 VALUE2 ...]
+    # Replaces (or appends) KEY=VALUE lines in /etc/environment via a
+    # filter-and-atomic-rename, instead of `sed -i` string interpolation,
+    # so values containing sed-special characters (|, &, \) can never
+    # corrupt the file or break the substitution.
+    local env_file="/etc/environment"
+    local tmp_file
+
+    tmp_file="$(mktemp "${env_file}.XXXXXX")" || {
+        log "ERROR" "Failed to create temp file for $env_file update"
+        return 1
+    }
+
+    if [[ -f "$env_file" ]]; then
+        cp -p "$env_file" "$tmp_file" || {
+            log "ERROR" "Failed to stage $env_file for update"
+            rm -f "$tmp_file"
+            return 1
+        }
+    fi
+
+    local key value
+    while [[ $# -gt 0 ]]; do
+        key="$1"
+        value="$2"
+        shift 2
+
+        if grep -q "^${key}=" "$tmp_file" 2>/dev/null; then
+            # grep -v exits 1 (not an error here) when every remaining line
+            # matched and got filtered out, e.g. the file only contained
+            # this key; `|| true` keeps that from tripping `set -e`.
+            grep -v "^${key}=" "$tmp_file" > "${tmp_file}.filtered" || true
+            mv "${tmp_file}.filtered" "$tmp_file"
+        fi
+        echo "${key}=${value}" >> "$tmp_file"
+    done
+
+    chmod 644 "$tmp_file"
+    mv "$tmp_file" "$env_file"
 }
 
 disable_dkms_kernel_hooks() {
@@ -154,7 +196,7 @@ restore_dkms_kernel_hooks() {
 }
 
 install_OCL_packages() {
-    log "OPENCL COMPONENTS INSTALLATION"
+    log "STEP" "OpenCL components installation"
 
     local tmp_dir
     tmp_dir=$(mktemp -d) || {
@@ -163,24 +205,63 @@ install_OCL_packages() {
     }
     log "INFO" "Downloading OpenCL packages to: $tmp_dir"
 
+    # Intel Graphics Compiler (IGC) release: https://github.com/intel/intel-graphics-compiler/releases/tag/v2.41.5
+    local igc_version="2.41.5"
+    local igc_build="22716"
+    # Compute Runtime (NEO) release: https://github.com/intel/compute-runtime/releases/tag/26.35.39758.10
+    local compute_runtime_version="26.35.39758.10"
+
     local urls=(
-        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.40.13/intel-igc-core-2_2.40.13+22418_amd64.deb"
-        "https://github.com/intel/intel-graphics-compiler/releases/download/v2.40.13/intel-igc-opencl-2_2.40.13+22418_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/intel-ocloc_26.31.39395.13-0_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/intel-opencl-icd_26.31.39395.13-0_amd64.deb"
-        "https://github.com/intel/compute-runtime/releases/download/26.31.39395.13/libze-intel-gpu1_26.31.39395.13-0_amd64.deb"
+        "https://github.com/intel/intel-graphics-compiler/releases/download/v${igc_version}/intel-igc-core-2_${igc_version}+${igc_build}_amd64.deb"
+        "https://github.com/intel/intel-graphics-compiler/releases/download/v${igc_version}/intel-igc-opencl-2_${igc_version}+${igc_build}_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/${compute_runtime_version}/intel-ocloc_${compute_runtime_version}-0_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/${compute_runtime_version}/intel-opencl-icd_${compute_runtime_version}-0_amd64.deb"
+        "https://github.com/intel/compute-runtime/releases/download/${compute_runtime_version}/libze-intel-gpu1_${compute_runtime_version}-0_amd64.deb"
+    )
+
+    # Pinned SHA256 checksums published by Intel for the exact versions above.
+    # IGC sums: https://github.com/intel/intel-graphics-compiler/releases/tag/v2.41.5
+    # Compute Runtime sums: https://github.com/intel/compute-runtime/releases/download/26.35.39758.10/ww35.sum
+    # Every downloaded package is verified against these before installation
+    # so a compromised/tampered download (e.g. MITM or mirror substitution)
+    # is rejected instead of being installed as root.
+    local -A expected_sha256=(
+        ["intel-igc-core-2_${igc_version}+${igc_build}_amd64.deb"]="0a6e64a663ae65a0fa02d6912ae3b6b37cf85b90c21cc423fd9fef70aaf4f628"
+        ["intel-igc-opencl-2_${igc_version}+${igc_build}_amd64.deb"]="779e1b9e88098eb25711e9a8f67c2752665bad22f134aa40ed5649f6e1b87058"
+        ["intel-ocloc_${compute_runtime_version}-0_amd64.deb"]="c64bff586edf2bd9b49f3e4c9c2be25e05c43466e4dafa2a2c3948d498c736b7"
+        ["intel-opencl-icd_${compute_runtime_version}-0_amd64.deb"]="61712caaddeba3d38e4f79e2a0fb23fea25596ca2d72c3144c6eea2331ec4301"
+        ["libze-intel-gpu1_${compute_runtime_version}-0_amd64.deb"]="c19a641b953d55aebbf1d51bec364a84bf629f985e02fbbe6dc70224c0e88470"
     )
 
     local curl_opts=(-fsSL --retry 5 --retry-delay 10 --retry-all-errors)
-    # corporate proxies do SSL inspection; -k is needed when any proxy is active
-    [[ -n "${PROXY_URL:-}${https_proxy:-}${HTTPS_PROXY:-}" ]] && curl_opts+=(-k)
+    # corporate proxies do SSL inspection; set EDGE_CA_BUNDLE to a PEM CA bundle path to trust the proxy CA
+    [[ -n "${EDGE_CA_BUNDLE:-}" ]] && curl_opts+=(--cacert "$EDGE_CA_BUNDLE")
 
     for url in "${urls[@]}"; do
+        local filename
+        filename="$(basename "$url")"
+
+        local expected="${expected_sha256[$filename]:-}"
+        if [[ -z "$expected" ]]; then
+            log "ERROR" "No expected checksum recorded for $filename; refusing to download unverifiable package"
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+
         if ! curl "${curl_opts[@]}" -O --output-dir "$tmp_dir" "$url"; then
             log "ERROR" "Failed to download: $url"
             rm -rf "$tmp_dir"
             return 1
         fi
+
+        local actual
+        actual="$(sha256sum "$tmp_dir/$filename" | awk '{print $1}')"
+        if [[ "$actual" != "$expected" ]]; then
+            log "ERROR" "Checksum mismatch for $filename (expected $expected, got $actual)"
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+        log "INFO" "Checksum verified for $filename"
     done
 
     log "INFO" "Installing OpenCL packages..."
@@ -195,11 +276,8 @@ install_OCL_packages() {
 }
 
 run_baseline_setup() {
-    local package_source="$1"
-    local source_arg="--edge"
-
     # Run baremetal setup
-    run_script "$SCRIPT_DIR/components/setup-baremetal.sh" "$source_arg" --skip-PPA || {
+    run_script "$SCRIPT_DIR/components/setup-baremetal.sh" --edge --skip-PPA || {
         log "ERROR" "Baseline graphics/media/compute/tools setup failed"
         return 1
     }
@@ -240,29 +318,9 @@ run_standard_dkms_setup() {
     log "SUCCESS" "Standard DKMS installation completed successfully (baseline + DKMS build)!"
 }
 
-run_virtualization_setup() {
-    local package_source="${1:-edge}"
-
-    log "STEP" "Starting Virtualization Installation Mode"
-    echo ""
-
-    run_baseline_setup "$package_source" || return 1
-
-    echo ""
-
-    # Run SRIOV setup with optional configuration override
+run_sriov_setup() {
     local sriov_script="$SCRIPT_DIR/components/setup-SRIOV-advance.sh"
     local sriov_args=()
-
-    if [[ ! -f "$sriov_script" ]]; then
-        log "ERROR" "SRIOV script not found: $sriov_script"
-        return 1
-    fi
-
-    if [[ ! -x "$sriov_script" ]]; then
-        log "INFO" "Making setup-SRIOV-advance.sh executable..."
-        chmod +x "$sriov_script"
-    fi
 
     if [[ -n "$SRIOV_CONFIG" ]]; then
         sriov_args=("--config" "$SRIOV_CONFIG")
@@ -275,20 +333,29 @@ run_virtualization_setup() {
         sriov_args+=("--automated")
     fi
 
-    if [[ "$package_source" == "edge" ]]; then
-        sriov_args+=("--edge")
-    fi
+    sriov_args+=("--edge")
 
     if [[ -n "$PROXY_URL" ]]; then
         sriov_args+=("--proxy" "$PROXY_URL")
     fi
 
-    if "$sriov_script" "${sriov_args[@]}"; then
-        log "SUCCESS" "SRIOV setup completed successfully"
-    else
+    run_script "$sriov_script" "${sriov_args[@]}" || {
         log "ERROR" "SRIOV setup failed"
         return 1
-    fi
+    }
+}
+
+run_virtualization_setup() {
+    local package_source="${1:-edge}"
+
+    log "STEP" "Starting Virtualization Installation Mode"
+    echo ""
+
+    run_baseline_setup "$package_source" || return 1
+
+    echo ""
+
+    run_sriov_setup "$package_source" || return 1
 
     echo ""
     log "SUCCESS" "Virtualization installation completed successfully!"
@@ -309,45 +376,7 @@ run_virtualization_dkms_setup() {
 
     echo ""
 
-    # Run SRIOV setup with optional configuration override
-    local sriov_script="$SCRIPT_DIR/components/setup-SRIOV-advance.sh"
-    local sriov_args=()
-
-    if [[ ! -f "$sriov_script" ]]; then
-        log "ERROR" "SRIOV script not found: $sriov_script"
-        return 1
-    fi
-
-    if [[ ! -x "$sriov_script" ]]; then
-        log "INFO" "Making setup-SRIOV-advance.sh executable..."
-        chmod +x "$sriov_script"
-    fi
-
-    if [[ -n "$SRIOV_CONFIG" ]]; then
-        sriov_args=("--config" "$SRIOV_CONFIG")
-        log "STEP" "Running SRIOV setup with config override: $SRIOV_CONFIG"
-    else
-        log "STEP" "Running SRIOV setup with auto-detected configuration"
-    fi
-
-    if [[ "$AUTOMATED_MODE" == true ]]; then
-        sriov_args+=("--automated")
-    fi
-
-    if [[ "$package_source" == "edge" ]]; then
-        sriov_args+=("--edge")
-    fi
-
-    if [[ -n "$PROXY_URL" ]]; then
-        sriov_args+=("--proxy" "$PROXY_URL")
-    fi
-
-    if "$sriov_script" "${sriov_args[@]}"; then
-        log "SUCCESS" "SRIOV setup completed successfully"
-    else
-        log "ERROR" "SRIOV setup failed"
-        return 1
-    fi
+    run_sriov_setup "$package_source" || return 1
 
     echo ""
     log "SUCCESS" "Virtualization DKMS installation completed successfully!"
@@ -394,6 +423,11 @@ main() {
         case "$1" in
             --proxy)
                 if [[ -n "$2" && "$2" != --* ]]; then
+                    if [[ ! "$2" =~ ^https?://[^[:space:]]+$ ]]; then
+                        log "ERROR" "--proxy value must be a valid URL, e.g. http://proxy.example.com:911 (got: $2)"
+                        show_usage
+                        exit 1
+                    fi
                     PROXY_URL="$2"
                     log "INFO" "Using proxy: $PROXY_URL"
                     shift 2
@@ -475,22 +509,34 @@ main() {
         export HTTPS_PROXY="$PROXY_URL"
         log "INFO" "Exported proxy to current session: $PROXY_URL"
 
-        # Persist to /etc/environment for system-wide availability
+        # Persist to /etc/environment for system-wide availability.
+        # Credentials embedded in the proxy URL (user:pass@host) are kept
+        # in the live session exports above (needed functionally for this
+        # run) but stripped from the persisted copy, since /etc/environment
+        # is world-readable (644) and would otherwise leak them to every
+        # local user on the box.
+        local proxy_url_for_file="$PROXY_URL"
+        if [[ "$PROXY_URL" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*://).*@([^@[:space:]]+)$ ]]; then
+            proxy_url_for_file="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+            log "WARN" "Proxy URL contains embedded credentials; persisting a credential-stripped value to /etc/environment (world-readable). Full credentials remain active for this session only."
+        fi
+
         log "INFO" "Persisting proxy to /etc/environment..."
-        if ! grep -q "^http_proxy=" /etc/environment; then
-            echo "http_proxy=$PROXY_URL" | tee -a /etc/environment > /dev/null
-        else
-            sed -i "s|^http_proxy=.*|http_proxy=$PROXY_URL|" /etc/environment
-        fi
-        if ! grep -q "^https_proxy=" /etc/environment; then
-            echo "https_proxy=$PROXY_URL" | tee -a /etc/environment > /dev/null
-        else
-            sed -i "s|^https_proxy=.*|https_proxy=$PROXY_URL|" /etc/environment
-        fi
+        persist_env_vars_to_etc_environment \
+            "http_proxy" "$proxy_url_for_file" \
+            "https_proxy" "$proxy_url_for_file" || {
+            log "ERROR" "Failed to persist proxy settings to /etc/environment"
+            return 1
+        }
+
         log "SUCCESS" "Proxy persisted to /etc/environment for system-wide use"
     fi
 
    if [[ "$SKIP_DKMS_HOOKS" == true ]]; then
+        # Guard against the hooks being left disabled if the script is
+        # interrupted (e.g. Ctrl-C) or exits unexpectedly while this window
+        # is open. Cleared once restored explicitly below.
+        trap 'restore_dkms_kernel_hooks' EXIT
         disable_dkms_kernel_hooks || {
             log "ERROR" "Failed to disable DKMS kernel hooks"
             return 1
@@ -501,6 +547,7 @@ main() {
     if ! run_script "$SCRIPT_DIR/env-setup/setup-prerequisites.sh" "$PACKAGE_SOURCE" "${proxy_args[@]}" "${config_args[@]}"; then
         if [[ "$SKIP_DKMS_HOOKS" == true ]]; then
             restore_dkms_kernel_hooks
+            trap - EXIT
         fi
         log "ERROR" "Prerequisites setup failed"
         return 1
@@ -508,6 +555,7 @@ main() {
 
     if [[ "$SKIP_DKMS_HOOKS" == true ]]; then
         restore_dkms_kernel_hooks
+        trap - EXIT
     fi
 
     case "$mode" in

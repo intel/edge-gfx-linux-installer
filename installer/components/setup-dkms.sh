@@ -55,7 +55,13 @@ extract_kernel_train() {
 
 update_sriov_submodule() {
 	log_step "Initializing/updating sriov-dkms submodule"
-	run_cmd "git -C '$REPO_ROOT' submodule update --init --recursive sriov-dkms"
+
+	# Skip the submodule update if sriov-dkms is already populated
+	if [[ -f "$SRIOV_DKMS_SCRIPTS_DIR/dkms-pre-build.sh" && -f "$SRIOV_DKMS_SCRIPTS_DIR/dkms-post-install.sh" ]]; then
+		log_info "sriov-dkms already present at $SRIOV_DKMS_DIR, skipping git submodule update"
+	else
+		run_cmd "git -C '$REPO_ROOT' submodule update --init --recursive sriov-dkms"
+	fi
 
 	if [[ ! -d "$SRIOV_DKMS_DIR" ]]; then
 		die "sriov-dkms directory not found after submodule update: $SRIOV_DKMS_DIR"
@@ -127,6 +133,9 @@ build_dkms_module() {
 			run_cmd "dkms remove -m '$module_name' -v '$module_version' --all || true"
 		fi
 		run_cmd "dkms add '$SRIOV_DKMS_DIR'"
+		# dkms add copies the submodule checkout's ownership as-is; dkms-pre-build.sh
+		# requires the /usr/src tree to be root-owned (as dpkg would install it).
+		run_cmd "chown -R root:root '/usr/src/${module_name}-${module_version}'"
 		dkms build -m "$module_name" -v "$module_version" -k "$target_kernel_release" || dump_make_log_and_die "$make_log"
 		run_cmd "dkms install -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
 		i915_mod_path="$(modinfo -k "$target_kernel_release" -F filename i915)"
@@ -136,6 +145,9 @@ build_dkms_module() {
 			run_cmd "sudo dkms remove -m '$module_name' -v '$module_version' --all || true"
 		fi
 		run_cmd "sudo dkms add '$SRIOV_DKMS_DIR'"
+		# dkms add copies the submodule checkout's ownership as-is; dkms-pre-build.sh
+		# requires the /usr/src tree to be root-owned (as dpkg would install it).
+		run_cmd "sudo chown -R root:root '/usr/src/${module_name}-${module_version}'"
 		sudo dkms build -m "$module_name" -v "$module_version" -k "$target_kernel_release" || dump_make_log_and_die "$make_log"
 		run_cmd "sudo dkms install -m '$module_name' -v '$module_version' -k '$target_kernel_release'"
 		i915_mod_path="$(sudo modinfo -k "$target_kernel_release" -F filename i915)"

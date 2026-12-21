@@ -34,32 +34,76 @@ fi
 
 eval "$(bash "$COMMON_PIN_HELPER" --invoke init-component-context "$COMMON_PIN_HELPER" "$@")"
 
+case "$UBUNTU_CODENAME" in
+	noble|resolute) ;;
+	*)
+		die "QEMU package versions are not defined for Ubuntu codename '$UBUNTU_CODENAME'. Supported: noble, resolute."
+		;;
+esac
+
 # Preferred versions (from original qemu.sh)
-readonly QEMU_VERSION="4:9.1.0+git20260520-ppa1-noble6"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly QEMU_VERSION="4:10.2.1+git20261002-ppa1~resolute4"
+		;;
+	*)
+		readonly QEMU_VERSION="4:9.1.0+git20260520-ppa1-noble6"
+		;;
+esac
 # QEMU package names for priority and installation
-readonly QEMU_PACKAGES=(
-	"qemu-block-extra"
-	"qemu-block-supplemental"
-	"qemu-guest-agent"
-	"qemu-system-arm"
-	"qemu-system-common"
-	"qemu-system-data"
-	"qemu-system-gui"
-	"qemu-system-mips"
-	"qemu-system-misc"
-	"qemu-system-modules-opengl"
-	"qemu-system-modules-spice"
-	"qemu-system-ppc"
-	"qemu-system-s390x"
-	"qemu-system-sparc"
-	"qemu-system-x86-xen"
-	"qemu-system-x86"
-	"qemu-system-xen"
-	"qemu-system"
-	"qemu-user-static"
-	"qemu-user"
-	"qemu-utils"
-)
+case "$UBUNTU_CODENAME" in
+	resolute)
+		# qemu-user-static was split upstream into qemu-user + qemu-user-binfmt
+		readonly QEMU_PACKAGES=(
+			"qemu-block-extra"
+			"qemu-block-supplemental"
+			"qemu-guest-agent"
+			"qemu-system-arm"
+			"qemu-system-common"
+			"qemu-system-data"
+			"qemu-system-gui"
+			"qemu-system-mips"
+			"qemu-system-misc"
+			"qemu-system-modules-opengl"
+			"qemu-system-modules-spice"
+			"qemu-system-ppc"
+			"qemu-system-s390x"
+			"qemu-system-sparc"
+			"qemu-system-x86-xen"
+			"qemu-system-x86"
+			"qemu-system-xen"
+			"qemu-system"
+			"qemu-user"
+			"qemu-user-binfmt"
+			"qemu-utils"
+		)
+		;;
+	*)
+		readonly QEMU_PACKAGES=(
+			"qemu-block-extra"
+			"qemu-block-supplemental"
+			"qemu-guest-agent"
+			"qemu-system-arm"
+			"qemu-system-common"
+			"qemu-system-data"
+			"qemu-system-gui"
+			"qemu-system-mips"
+			"qemu-system-misc"
+			"qemu-system-modules-opengl"
+			"qemu-system-modules-spice"
+			"qemu-system-ppc"
+			"qemu-system-s390x"
+			"qemu-system-sparc"
+			"qemu-system-x86-xen"
+			"qemu-system-x86"
+			"qemu-system-xen"
+			"qemu-system"
+			"qemu-user-static"
+			"qemu-user"
+			"qemu-utils"
+		)
+		;;
+esac
 
 # =============================================================================
 # MAIN FUNCTIONS

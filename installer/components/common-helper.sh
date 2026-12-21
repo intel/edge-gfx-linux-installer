@@ -11,7 +11,6 @@
 #   - Configures Intel Edge Graphics PPA (executable mode)
 #
 # Usage: sudo ./common-helper.sh [edge]
-#
 # =============================================================================
 
 set -euo pipefail
@@ -20,22 +19,36 @@ set -euo pipefail
 # ARGUMENT PARSING
 # =============================================================================
 
-PPA_SELECTOR="edge"
+# Default only if unset: callers that source this file (e.g.
+# setup-prerequisites.sh) export PPA_SELECTOR beforehand, and a plain
+# assignment here would clobber that value back to "edge" on source.
+PPA_SELECTOR="${PPA_SELECTOR:-edge}"
 
 # =============================================================================
 # EDGE PPA CONFIGURATION
 # =============================================================================
 
-readonly EDGE_PPA_URL="https://download.01.org/intel-linux-overlay/ubuntu/"
+# Upstream publishes one repo per Ubuntu release; see resolve_edge_ppa_url().
+readonly EDGE_PPA_NOBLE_URL="https://download.01.org/edge-linux-overlay/ubuntu/"
+readonly EDGE_PPA_RESOLUTE_URL="https://download.01.org/edge-linux-overlay/ubuntu-resolute/"
+# jammy is not published in edge-linux-overlay; still served by the legacy repo.
+readonly EDGE_PPA_JAMMY_URL="https://download.01.org/intel-linux-overlay/ubuntu/"
+readonly EDGE_PPA_COMPONENTS="multimedia main non-free kernels"
 readonly EDGE_SOURCES_FILE="/etc/apt/sources.list.d/edge-ppa.list"
-readonly EDGE_GPG_KEY_PATH="/etc/apt/trusted.gpg.d/edge.gpg"
+readonly EDGE_GPG_KEY_PATH="/usr/share/keyrings/intel-edge-archive-keyring.gpg"
+# Earlier versions installed the key here, where apt trusts it for every repository.
+readonly EDGE_LEGACY_GPG_KEY_PATH="/etc/apt/trusted.gpg.d/edge.gpg"
+# Primary-key fingerprints of the Edge PPA signing keys; each repo publishes its key as <fingerprint>.gpg.
+readonly EDGE_PPA_KEY_FPR="9C63745D2A211728B8CE98C5F84B1B6A704E41B2"
+readonly EDGE_PPA_JAMMY_KEY_FPR="E6FA98203588250569758E97D176E3162086EE4C"
 readonly EDGE_PREFERENCES_FILE="/etc/apt/preferences.d/90-intel-graphics-edge"
 
-# When set to 1 by install-host.sh, component scripts will setup the selected
-# PPA only once per install session while still supporting individual execution.
-readonly PPA_SETUP_ONCE_ENV="INTEL_GFX_PPA_SETUP_ONCE"
-readonly PPA_SETUP_SESSION_ENV="INTEL_GFX_PPA_SETUP_SESSION"
 readonly DEFAULT_COMPONENT_PIN_PRIORITY="800"
+
+# Disabled rather than deleted here: apt only reads *.list/*.sources files
+# directly inside sources.list.d (not subdirectories), so moving a
+# conflicting file here keeps it inert without destroying user data.
+readonly DISABLED_APT_SOURCES_DIR="/etc/apt/sources.list.d/disabled-by-intel-installer"
 
 # =============================================================================
 # COLOR CODES
@@ -128,7 +141,6 @@ setup_selected_ppa() {
 	local ppa_selector="$2"
 	local ppa_name="$3"
 	local ppa_script_name
-	local marker_file=""
 
 	if [[ -z "$ppa_script" || -z "$ppa_selector" || -z "$ppa_name" ]]; then
 		die "setup_selected_ppa requires: <ppa_script> <ppa_selector> <ppa_name>"
@@ -136,19 +148,19 @@ setup_selected_ppa() {
 
 	ppa_script_name=$(basename "$ppa_script")
 
-	if [[ "${!PPA_SETUP_ONCE_ENV:-0}" == "1" ]]; then
-		marker_file="/tmp/intel-gfx-ppa-${ppa_selector}-${!PPA_SETUP_SESSION_ENV:-default}.done"
-		if [[ -f "$marker_file" ]]; then
-			log_info "$ppa_name setup already completed in this install-host session, skipping"
-			return 0
-		fi
-	fi
+	# Foreign/stale source files can make apt fail even when our own
+	# managed source is already correctly configured, so sweep for them
+	# unconditionally -- otherwise the already-configured short-circuit
+	# below would skip it and let later "apt update" calls hit the
+	# conflicting Signed-By error.
+	case "$ppa_selector" in
+		edge)
+			remove_foreign_apt_sources_for_url "$(current_edge_ppa_url_for_cleanup)" "$EDGE_SOURCES_FILE"
+			;;
+	esac
 
 	if is_selected_ppa_already_configured "$ppa_selector"; then
 		log_info "$ppa_name already configured and up to date, skipping setup"
-		if [[ -n "$marker_file" ]]; then
-			: > "$marker_file"
-		fi
 		return 0
 	fi
 
@@ -161,10 +173,6 @@ setup_selected_ppa() {
 	log_info "Executing $ppa_script_name..."
 	if ! bash "$ppa_script" "$ppa_selector"; then
 		die "Failed to setup $ppa_name"
-	fi
-
-	if [[ -n "$marker_file" ]]; then
-		: > "$marker_file"
 	fi
 
 	log_success "$ppa_name setup completed"
@@ -197,6 +205,58 @@ get_installed_version() {
 	else
 		echo "-"
 	fi
+}
+
+install_packages_from_default_archive() {
+	# Installs packages from whatever is already configured on the system
+	# (e.g. the default Canonical Ubuntu archive), with no Intel-PPA origin
+	# pin and no exact-version requirement. Used for components that are
+	# sourced from the distro's own archive rather than the Intel PPA
+	# (e.g. upstream/Canonical-maintained components the Intel PPA does
+	# not carry for a given release), so the distro's own package is used
+	# instead.
+	local component_name="$1"
+	shift
+
+	if [[ -z "$component_name" || $# -eq 0 ]]; then
+		die "install_packages_from_default_archive requires: <component_name> <package...>"
+	fi
+
+	check_root
+	update_package_cache
+	repair_apt_state_if_needed
+
+	log_step "Installing $component_name packages from the default Ubuntu archive"
+	if DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"; then
+		log_success "$component_name installation completed"
+	else
+		die "Failed to install $component_name packages"
+	fi
+}
+
+verify_packages_installed() {
+	# Informational verification for packages installed from the default
+	# archive (see install_packages_from_default_archive): reports each
+	# package's installed version without enforcing an exact match, since
+	# there is no pinned version to check against.
+	local component_name="$1"
+	shift
+
+	if [[ -z "$component_name" || $# -eq 0 ]]; then
+		die "verify_packages_installed requires: <component_name> <package...>"
+	fi
+
+	log_step "Verifying $component_name installation"
+
+	local package_name installed_version
+	for package_name in "$@"; do
+		installed_version=$(get_installed_version "$package_name")
+		if [[ "$installed_version" == "-" ]]; then
+			log_warning "$package_name not installed"
+		else
+			log_success "$package_name version: $installed_version"
+		fi
+	done
 }
 
 resolve_package_version_from_origin() {
@@ -503,6 +563,53 @@ detect_ubuntu_codename() {
 	echo "$codename"
 }
 
+resolve_edge_ppa_url() {
+	local codename="$1"
+
+	case "$codename" in
+		noble)
+			echo "$EDGE_PPA_NOBLE_URL"
+			;;
+		resolute)
+			echo "$EDGE_PPA_RESOLUTE_URL"
+			;;
+		jammy)
+			echo "$EDGE_PPA_JAMMY_URL"
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
+
+resolve_edge_ppa_key_fingerprint() {
+	local edge_ppa_url="$1"
+
+	case "$edge_ppa_url" in
+		"$EDGE_PPA_NOBLE_URL" | "$EDGE_PPA_RESOLUTE_URL")
+			echo "$EDGE_PPA_KEY_FPR"
+			;;
+		"$EDGE_PPA_JAMMY_URL")
+			echo "$EDGE_PPA_JAMMY_KEY_FPR"
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
+
+current_edge_ppa_url_for_cleanup() {
+	local ubuntu_codename
+	ubuntu_codename=$(detect_ubuntu_codename)
+
+	local edge_ppa_url
+	if ! edge_ppa_url=$(resolve_edge_ppa_url "$ubuntu_codename"); then
+		# Unknown codename: fall back to the noble repo so cleanup still has a URL to match.
+		edge_ppa_url="$EDGE_PPA_NOBLE_URL"
+	fi
+	echo "$edge_ppa_url"
+}
+
 ensure_tool() {
 	local tool="$1"
 	if ! command_exists "$tool"; then
@@ -576,6 +683,7 @@ emit_shell_function() {
 
 emit_component_runtime() {
 	emit_shell_assignment "COMPONENT_PIN_PRIORITY" "$DEFAULT_COMPONENT_PIN_PRIORITY"
+	emit_shell_assignment "UBUNTU_CODENAME" "$(detect_ubuntu_codename)"
 	emit_shell_assignment "RED" "$RED"
 	emit_shell_assignment "GREEN" "$GREEN"
 	emit_shell_assignment "YELLOW" "$YELLOW"
@@ -631,6 +739,31 @@ set_selected_ppa_priority_with_context() {
 	log_success "Selected PPA priority set to $pin_priority with repo-wide pinning"
 }
 
+# Disables (rather than deletes) any apt source file -- not the one this
+# script manages -- that references the same repo URL, e.g. a stale or
+# manually-created file left over from a previous/dirty setup. apt hard-
+# fails with "Conflicting values set for option Signed-By" when two files
+# declare the same URI+suite with different signed-by keyrings, so these
+# must stop being read; we move them aside instead of removing them since
+# we can't know whether the user still needs that file.
+remove_foreign_apt_sources_for_url() {
+	local ppa_url="$1"
+	local managed_sources_file="$2"
+	local f
+
+	for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+		[[ -f "$f" ]] || continue
+		[[ "$f" -ef "$managed_sources_file" ]] && continue
+		if grep -Fq "$ppa_url" "$f"; then
+			mkdir -p "$DISABLED_APT_SOURCES_DIR"
+			local backup_path
+			backup_path="$DISABLED_APT_SOURCES_DIR/$(basename "$f").disabled.$(date +%Y%m%d%H%M%S)"
+			log_warning "Found foreign apt source '$f' also referencing $ppa_url (stale/manual config); moving to $backup_path to avoid conflicting Signed-By errors"
+			mv "$f" "$backup_path"
+		fi
+	done
+}
+
 remove_ppa_if_matching() {
 	local ppa_label="$1"
 	local ppa_url="$2"
@@ -679,32 +812,18 @@ repository_file_contains_line() {
 	[[ -f "$sources_file" ]] && grep -Fxq "$expected_line" "$sources_file"
 }
 
-expected_edge_repo_codename() {
+edge_sources_match_expected() {
 	local ubuntu_codename
 	ubuntu_codename=$(detect_ubuntu_codename)
 
-	case "$ubuntu_codename" in
-		noble|jammy)
-			echo "$ubuntu_codename"
-			;;
-		*)
-			echo "noble"
-			;;
-	esac
-}
-
-edge_sources_match_expected() {
-	local repo_codename
-	repo_codename=$(expected_edge_repo_codename)
-
-	if [[ "$repo_codename" == "jammy" ]]; then
-		repository_file_contains_line "$EDGE_SOURCES_FILE" "deb ${EDGE_PPA_URL} jammy multimedia main non-free kernels" && \
-			repository_file_contains_line "$EDGE_SOURCES_FILE" "deb-src ${EDGE_PPA_URL} jammy multimedia main non-free kernels"
-		return
+	# Unsupported codename is never "already configured"; setup_edge_repository() raises the error.
+	local edge_ppa_url
+	if ! edge_ppa_url=$(resolve_edge_ppa_url "$ubuntu_codename"); then
+		return 1
 	fi
 
-	repository_file_contains_line "$EDGE_SOURCES_FILE" "deb ${EDGE_PPA_URL} noble multimedia main non-free kernels" && \
-		repository_file_contains_line "$EDGE_SOURCES_FILE" "deb-src ${EDGE_PPA_URL} noble multimedia main non-free kernels"
+	repository_file_contains_line "$EDGE_SOURCES_FILE" "deb [signed-by=${EDGE_GPG_KEY_PATH}] ${edge_ppa_url} ${ubuntu_codename} ${EDGE_PPA_COMPONENTS}" && \
+		repository_file_contains_line "$EDGE_SOURCES_FILE" "deb-src [signed-by=${EDGE_GPG_KEY_PATH}] ${edge_ppa_url} ${ubuntu_codename} ${EDGE_PPA_COMPONENTS}"
 }
 
 is_selected_ppa_already_configured() {
@@ -727,7 +846,7 @@ cleanup_selected_ppa_if_url_drift() {
 		edge)
 			if [[ -f "$EDGE_SOURCES_FILE" ]] && ! edge_sources_match_expected; then
 				log_warning "Edge PPA source drift detected; removing stale Edge PPA artifacts"
-				remove_ppa_if_matching "Intel Edge Graphics PPA" "$EDGE_PPA_URL" "$EDGE_SOURCES_FILE" "$EDGE_GPG_KEY_PATH" "$EDGE_PREFERENCES_FILE"
+				remove_ppa_if_matching "Intel Edge Graphics PPA" "$(current_edge_ppa_url_for_cleanup)" "$EDGE_SOURCES_FILE" "$EDGE_GPG_KEY_PATH" "$EDGE_PREFERENCES_FILE"
 			fi
 			;;
 		*)
@@ -743,7 +862,7 @@ cleanup_conflicting_ppa() {
 
 	case "$selected_selector" in
 		edge)
-			remove_ppa_if_matching "Intel Edge Graphics PPA" "$EDGE_PPA_URL" "$EDGE_SOURCES_FILE" "$EDGE_GPG_KEY_PATH" "$EDGE_PREFERENCES_FILE"
+			remove_foreign_apt_sources_for_url "$(current_edge_ppa_url_for_cleanup)" "$EDGE_SOURCES_FILE"
 			;;
 		*)
 			die "Unsupported PPA selector: $selected_selector"
@@ -805,57 +924,76 @@ upsert_pin_block() {
 # =============================================================================
 
 setup_edge_gpg_key() {
+	local edge_ppa_url="$1"
+
 	log_step "Setting up GPG key for Intel Edge Graphics PPA"
 
+	local expected_fpr
+	if ! expected_fpr=$(resolve_edge_ppa_key_fingerprint "$edge_ppa_url"); then
+		die "No pinned signing key fingerprint for Edge PPA: $edge_ppa_url"
+	fi
+
 	ensure_tool curl
-	ensure_tool wget
+	ensure_tool gpg
 
-	if ! curl --head --silent --fail "$EDGE_PPA_URL" > /dev/null; then
-		die "Edge PPA URL is not accessible: $EDGE_PPA_URL"
+	local key_url="${edge_ppa_url}${expected_fpr}.gpg"
+	local curl_opts=(-fsSL --retry 3)
+	# Optional private CA: set EDGE_CA_BUNDLE to a PEM CA bundle path
+	[[ -n "${EDGE_CA_BUNDLE:-}" ]] && curl_opts+=(--cacert "$EDGE_CA_BUNDLE")
+
+	local tmp_dir
+	tmp_dir=$(mktemp -d) || die "Failed to create temporary directory"
+
+	if ! curl "${curl_opts[@]}" -o "$tmp_dir/key" "$key_url"; then
+		rm -rf "$tmp_dir"
+		die "Failed to download Edge PPA signing key: $key_url"
 	fi
 
-	local html_content gpg_key gpg_filename
-	html_content=$(curl --silent "$EDGE_PPA_URL")
-	gpg_key=$(echo "$html_content" | grep -ioP '(?<=href=")[^"]*\.gpg' | head -1)
-
-	if [[ -z "$gpg_key" ]]; then
-		die "No GPG key found at the Edge PPA URL"
+	local actual_fpr
+	actual_fpr=$(GNUPGHOME="$tmp_dir" gpg --batch --show-keys --with-colons "$tmp_dir/key" 2>/dev/null |
+		awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')
+	if [[ "$actual_fpr" != "$expected_fpr" ]]; then
+		rm -rf "$tmp_dir"
+		die "Edge PPA signing key fingerprint mismatch: expected $expected_fpr, got ${actual_fpr:-none}"
 	fi
 
-	gpg_filename=$(basename "$gpg_key")
-	log_info "Found GPG key: $gpg_filename"
-	run_cmd "wget '${EDGE_PPA_URL}${gpg_filename}' -O '$EDGE_GPG_KEY_PATH' --no-check-certificate"
-	log_success "Edge GPG key installed: $EDGE_GPG_KEY_PATH"
+	if ! GNUPGHOME="$tmp_dir" gpg --batch --quiet --import "$tmp_dir/key" ||
+		! GNUPGHOME="$tmp_dir" gpg --batch --export "$expected_fpr" > "$tmp_dir/keyring.gpg" ||
+		! install -m 0644 "$tmp_dir/keyring.gpg" "$EDGE_GPG_KEY_PATH"; then
+		rm -rf "$tmp_dir"
+		die "Failed to install Edge PPA signing key to $EDGE_GPG_KEY_PATH"
+	fi
+	rm -rf "$tmp_dir"
+	rm -f "$EDGE_LEGACY_GPG_KEY_PATH"
+	log_success "Edge GPG key $expected_fpr verified and installed: $EDGE_GPG_KEY_PATH"
 }
 
 setup_edge_repository() {
 	local ubuntu_codename="$1"
+	local edge_ppa_url="$2"
 
 	log_step "Setting up Intel Edge Graphics PPA repository"
 	log_info "Detected Ubuntu codename: $ubuntu_codename"
+	log_info "Edge PPA URL: $edge_ppa_url"
 
-	case "$ubuntu_codename" in
-		noble)
-			run_cmd "echo 'deb ${EDGE_PPA_URL} noble multimedia main non-free kernels' | tee '$EDGE_SOURCES_FILE'"
-			run_cmd "echo 'deb-src ${EDGE_PPA_URL} noble multimedia main non-free kernels' | tee -a '$EDGE_SOURCES_FILE'"
-			;;
-		jammy)
-			run_cmd "echo 'deb ${EDGE_PPA_URL} jammy multimedia main non-free kernels' | tee '$EDGE_SOURCES_FILE'"
-			run_cmd "echo 'deb-src ${EDGE_PPA_URL} jammy multimedia main non-free kernels' | tee -a '$EDGE_SOURCES_FILE'"
-			;;
-		*)
-			log_warning "Unsupported Ubuntu version: $ubuntu_codename, using noble configuration"
-			run_cmd "echo 'deb ${EDGE_PPA_URL} noble multimedia main non-free kernels' | tee '$EDGE_SOURCES_FILE'"
-			run_cmd "echo 'deb-src ${EDGE_PPA_URL} noble multimedia main non-free kernels' | tee -a '$EDGE_SOURCES_FILE'"
-			;;
-	esac
+	run_cmd "echo 'deb [signed-by=${EDGE_GPG_KEY_PATH}] ${edge_ppa_url} ${ubuntu_codename} ${EDGE_PPA_COMPONENTS}' | tee '$EDGE_SOURCES_FILE'"
+	run_cmd "echo 'deb-src [signed-by=${EDGE_GPG_KEY_PATH}] ${edge_ppa_url} ${ubuntu_codename} ${EDGE_PPA_COMPONENTS}' | tee -a '$EDGE_SOURCES_FILE'"
 
 	log_info "Edge PPA repository added: $EDGE_SOURCES_FILE"
 }
 
 configure_edge_ppa() {
+	local ubuntu_codename
+	ubuntu_codename=$(detect_ubuntu_codename)
+
+	# Fail explicitly rather than installing another release's binaries on an unpublished codename.
+	local edge_ppa_url
+	if ! edge_ppa_url=$(resolve_edge_ppa_url "$ubuntu_codename"); then
+		die "Intel Edge Graphics PPA (external) does not publish packages for Ubuntu codename '$ubuntu_codename'. Supported: noble, resolute, jammy."
+	fi
+
 	local source_matches=false
-	if repository_file_matches_url "$EDGE_SOURCES_FILE" "$EDGE_PPA_URL"; then
+	if repository_file_matches_url "$EDGE_SOURCES_FILE" "$edge_ppa_url"; then
 		source_matches=true
 	fi
 
@@ -865,25 +1003,26 @@ configure_edge_ppa() {
 	fi
 
 	if [[ -f "$EDGE_SOURCES_FILE" && "$source_matches" != true ]]; then
-		log_warning "Edge PPA source URL drift detected; rewriting sources to match EDGE_PPA_URL"
+		log_warning "Edge PPA source URL drift detected; rewriting sources to match ${edge_ppa_url}"
+	fi
+
+	# A signed-by entry without its keyring makes apt update fail authentication.
+	if [[ -f "$EDGE_SOURCES_FILE" && ! -f "$EDGE_GPG_KEY_PATH" ]]; then
+		log_warning "Edge PPA signing key missing; removing $EDGE_SOURCES_FILE until the key is reinstalled"
+		rm -f "$EDGE_SOURCES_FILE"
 	fi
 
 	log_info "Updating package list..."
 	run_cmd "apt update"
 
-	local ubuntu_codename
-	ubuntu_codename=$(detect_ubuntu_codename)
-
-	setup_edge_repository "$ubuntu_codename"
-	setup_edge_gpg_key
+	setup_edge_gpg_key "$edge_ppa_url"
+	setup_edge_repository "$ubuntu_codename" "$edge_ppa_url"
 
 	log_info "Updating package list with new Edge PPA..."
 	run_cmd "apt update"
 
 	log_success "Intel Edge Graphics PPA configured successfully"
 }
-
-# =============================================================================
 
 # =============================================================================
 # MAIN FUNCTIONS
@@ -924,6 +1063,12 @@ invoke_helper_command() {
 			;;
 		verify-component-packages-by-groups)
 			verify_component_packages_by_groups "$@"
+			;;
+		install-packages-from-default-archive)
+			install_packages_from_default_archive "$@"
+			;;
+		verify-packages-installed)
+			verify_packages_installed "$@"
 			;;
 		set-selected-ppa-priority)
 			set_selected_ppa_priority_with_context "$@"
