@@ -12,7 +12,7 @@
 # - Setup GRUB to boot into Intel Edge kernel by default
 # - Installs required system packages for graphics, virtualization, build, and tools
 # - Optimizes boot performance (server images only)
-# - Setup PPA sources for Intel Edge kernel (public)
+# - Setup PPA sources for Intel Edge kernel
 #
 # Standalone examples:
 # - sudo ./setup-prerequisites.sh
@@ -27,8 +27,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Supported Ubuntu version
-SUPPORTED_UBUNTU_VERSION="24.04.4"
+# Supported Ubuntu versions (major.minor, matching /etc/os-release VERSION_ID
+# format - VERSION_ID is always e.g. "24.04", never a patch-level value).
+SUPPORTED_UBUNTU_VERSIONS=("24.04" "26.04")
 
 # User-provided proxy (optional, passed via --proxy flag)
 PROXY_URL=""
@@ -123,8 +124,17 @@ check_ubuntu_version() {
 
     log_info "Detected Ubuntu version: $version_id"
 
-    if [[ "$version_id" != "$SUPPORTED_UBUNTU_VERSION" ]]; then
-        log_warning "This script is tested on Ubuntu $SUPPORTED_UBUNTU_VERSION"
+    local is_supported=false
+    local supported_version
+    for supported_version in "${SUPPORTED_UBUNTU_VERSIONS[@]}"; do
+        if [[ "$version_id" == "$supported_version" ]]; then
+            is_supported=true
+            break
+        fi
+    done
+
+    if [[ "$is_supported" != true ]]; then
+        log_warning "This script is tested on Ubuntu: ${SUPPORTED_UBUNTU_VERSIONS[*]}"
         log_warning "You are running Ubuntu $version_id"
         echo
 

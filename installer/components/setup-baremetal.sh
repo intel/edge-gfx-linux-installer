@@ -8,16 +8,49 @@ set -euo pipefail
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 COMMON_HELPER="$SCRIPT_DIR/common-helper.sh"
 
+if [[ ! -f "$COMMON_HELPER" ]]; then
+	echo -e "\033[0;31m[ERROR]\033[0m Common helper not found: $COMMON_HELPER" >&2
+	exit 1
+fi
+
+# Sourced early (before the package version constants below) so
+# detect_ubuntu_codename() is available to select the right version set
+# per Ubuntu release.
+# shellcheck source=installer/components/common-helper.sh
+# shellcheck disable=SC1091
+source "$COMMON_HELPER"
+
+# Detected once, used below to select the right package version set per
+# Ubuntu release. Validated (and --help/-h allowed to run regardless) inside
+# main(), after argument parsing, before this codename is actually relied
+# upon to select packages for installation.
+UBUNTU_CODENAME="$(detect_ubuntu_codename)"
+
 PROXY_URL=""
 PACKAGE_SOURCE="edge"
-PACKAGE_SOURCE_EXPLICIT=false
 SKIP_PPA=false
 
 # Verification of intel Edge Components
-readonly LINUX_FIRMWARE_VER="20240318.git3b128b60-0.2.27-1ppa1-noble4"
-readonly LINUX_FIRMWARE_PACKAGES=(
-	"linux-firmware"
-)
+case "$UBUNTU_CODENAME" in
+	resolute)
+		# linux-firmware was split into two separately-versioned packages
+		# upstream; see the Linux Firmware install/verify handling below.
+		readonly LINUX_FIRMWARE_INTEL_GRAPHICS_VER="20260911.giteeccccbe-0.1-1ppa1-resolute1"
+		readonly LINUX_FIRMWARE_INTEL_GRAPHICS_PACKAGES=(
+			"linux-firmware-intel-graphics"
+		)
+		readonly LINUX_FIRMWARE_INTEL_WIRELESS_VER="20260319.git217ca6e4-0.2-1ppa1-resolute5"
+		readonly LINUX_FIRMWARE_INTEL_WIRELESS_PACKAGES=(
+			"linux-firmware-intel-wireless"
+		)
+		;;
+	*)
+		readonly LINUX_FIRMWARE_VER="20240318.git3b128b60-0.2.27-1ppa1-noble4"
+		readonly LINUX_FIRMWARE_PACKAGES=(
+			"linux-firmware"
+		)
+		;;
+esac
 
 readonly WAYLAND_VER="1.23.0-1ppa1~noble1"
 readonly WAYLAND_PACKAGES=(
@@ -33,12 +66,27 @@ readonly WESTON_PACKAGES=(
 	"weston"
 )
 
-readonly GMMLIB_VER="22.10.0-1ppa1~noble2"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GMMLIB_VER="22.10.0-1ppa1~resolute3"
+		;;
+	*)
+		readonly GMMLIB_VER="22.10.0-1ppa1~noble2"
+		;;
+esac
 readonly GMMLIB_PACKAGES=(
 	"libigdgmm12"
 	"libigdgmm-dev"
 )
-readonly LIBVA_VER="2.23.0-1ppa1~noble3"
+
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly LIBVA_VER="2.23.0-1ppa1~resolute2"
+		;;
+	*)
+		readonly LIBVA_VER="2.23.0-1ppa1~noble3"
+		;;
+esac
 readonly LIBVA_PACKAGES=(
 	"libva-dev"
 	"libva-drm2"
@@ -49,35 +97,84 @@ readonly LIBVA_PACKAGES=(
 	"va-driver-all"
 )
 
-readonly LIBVA_UTILS_VER="2.23.0-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly LIBVA_UTILS_VER="2.23.0-1ppa1~resolute1"
+		;;
+	*)
+		readonly LIBVA_UTILS_VER="2.23.0-1ppa1~noble1"
+		;;
+esac
 readonly LIBVA_UTILS_PACKAGES=(
 	"vainfo"
 )
 
-readonly MEDIA_DRIVER_NON_FREE_VER="26.2.2-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly MEDIA_DRIVER_NON_FREE_VER="26.2.4-1ppa1~resolute1"
+		;;
+	*)
+		readonly MEDIA_DRIVER_NON_FREE_VER="26.2.2-1ppa1~noble1"
+		;;
+esac
 readonly MEDIA_DRIVER_NON_FREE_PACKAGES=(
 	"intel-media-va-driver-non-free"
 )
 
-readonly LIBVPL_VER="1:2.16.2-1ppa1~noble1"
-readonly LIBVPL_PACKAGES=(
-	"libvpl-dev"
-	"libvpl2"
-	"onevpl-tools"
-)
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly LIBVPL_VER="1:2.17.0-1ppa1~resolute1"
+		# onevpl-tools does not exist for resolute upstream; libvpl-examples
+		# (same epoch/version series) is its confirmed replacement.
+		readonly LIBVPL_PACKAGES=(
+			"libvpl-dev"
+			"libvpl2"
+			"libvpl-examples"
+		)
+		;;
+	*)
+		readonly LIBVPL_VER="1:2.16.2-1ppa1~noble1"
+		readonly LIBVPL_PACKAGES=(
+			"libvpl-dev"
+			"libvpl2"
+			"onevpl-tools"
+		)
+		;;
+esac
 
-readonly LIBVPL_TOOLS_VER="2:1.5.0~1ppa1-noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly LIBVPL_TOOLS_VER="2:1.6.0~1ppa1-resolute1"
+		;;
+	*)
+		readonly LIBVPL_TOOLS_VER="2:1.5.0~1ppa1-noble1"
+		;;
+esac
 readonly LIBVPL_TOOL_PACKAGES=(
 	"libvpl-tools"
 )
 
-readonly LIBMFX_VER="26.2.2-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly LIBMFX_VER="26.2.4-1ppa1~resolute1"
+		;;
+	*)
+		readonly LIBMFX_VER="26.2.2-1ppa1~noble1"
+		;;
+esac
 readonly LIBMFX_PACKAGES=(
 	"libmfx-gen-dev"
 	"libmfx-gen1.2"
 )
 
-readonly MESA_VER="26.0.3-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly MESA_VER="26.0.3-1ppa1~resolute2"
+		;;
+	*)
+		readonly MESA_VER="26.0.3-1ppa1~noble1"
+		;;
+esac
 readonly MESA_PACKAGES=(
 	"libegl-mesa0"
 	"libegl1-mesa-dev"
@@ -94,7 +191,14 @@ readonly MESA_PACKAGES=(
 	"mesa-vulkan-drivers"
 )
 
-readonly GSTREAMER_VER="1.26.10-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_VER="1.28.2-1ppa1~resolute1"
+		;;
+	*)
+		readonly GSTREAMER_VER="1.26.10-1ppa1~noble1"
+		;;
+esac
 readonly GSTREAMER_PACKAGES=(
 	"gir1.2-gstreamer-1.0"
 	"gstreamer1.0-tools"
@@ -102,7 +206,14 @@ readonly GSTREAMER_PACKAGES=(
 	"libgstreamer1.0-dev"
 )
 
-readonly GSTREAMER_BASE_VER="1.26.10-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_BASE_VER="1.28.2-1ppa1~resolute1"
+		;;
+	*)
+		readonly GSTREAMER_BASE_VER="1.26.10-1ppa1~noble1"
+		;;
+esac
 readonly GSTREAMER_BASE_PACKAGES=(
 	"gir1.2-gst-plugins-base-1.0"
 	"gstreamer1.0-alsa"
@@ -115,8 +226,15 @@ readonly GSTREAMER_BASE_PACKAGES=(
 	"libgstreamer-plugins-base1.0-dev"
 )
 
-readonly GSTREAMER_BAD_VER="1.26.10-1ppa1~noble5"
-readonly GSTREAMER_BAD_PACKAGES=(
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_BAD_VER="1.28.2-1ppa1~resolute8"
+		;;
+	*)
+		readonly GSTREAMER_BAD_VER="1.26.10-1ppa1~noble5"
+		;;
+esac
+GSTREAMER_BAD_PACKAGES=(
 	"gir1.2-gst-plugins-bad-1.0"
 	"gstreamer1.0-opencv"
 	"gstreamer1.0-plugins-bad-apps"
@@ -125,8 +243,37 @@ readonly GSTREAMER_BAD_PACKAGES=(
 	"libgstreamer-plugins-bad1.0-0"
 	"libgstreamer-plugins-bad1.0-dev"
 )
+if [[ "$UBUNTU_CODENAME" == "resolute" ]]; then
+	# GStreamer 1.28 split some optional "bad" elements out of
+	# libgstreamer-plugins-bad1.0-dev/gstreamer1.0-plugins-bad into a new
+	# libgstreamer-plugins-extra1.0 set (plus the gstreamer1.0-plugins-extra
+	# plugin package itself), which both have strict (=) dependencies on
+	# them at the exact PPA build version. The Intel PPA's "~resolute8"
+	# revision suffix sorts LOWER than the distro's "ubuntu1.x" suffix under
+	# dpkg version comparison (since 'u' > 'p' in "ubuntu" vs "ppa"), so apt
+	# treats pulling in the PPA build as an implicit downgrade and refuses to
+	# do so for packages not explicitly named on the command line -- even
+	# though install_package_group already passes --allow-downgrades for the
+	# packages it does target. They must be listed here explicitly so they
+	# get pinned to the correct version like the rest of the group.
+	GSTREAMER_BAD_PACKAGES=(
+		"${GSTREAMER_BAD_PACKAGES[@]}"
+		"gir1.2-gst-plugins-extra-1.0"
+		"gstreamer1.0-plugins-extra"
+		"libgstreamer-plugins-extra1.0-0"
+		"libgstreamer-plugins-extra1.0-dev"
+	)
+fi
+readonly GSTREAMER_BAD_PACKAGES
 
-readonly GSTREAMER_GOOD_VER="1.26.10-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_GOOD_VER="1.28.2-1ppa1~resolute1"
+		;;
+	*)
+		readonly GSTREAMER_GOOD_VER="1.26.10-1ppa1~noble1"
+		;;
+esac
 readonly GSTREAMER_GOOD_PACKAGES=(
 	"gstreamer1.0-gtk3"
 	"gstreamer1.0-plugins-good"
@@ -135,12 +282,26 @@ readonly GSTREAMER_GOOD_PACKAGES=(
 	"gstreamer1.0-qt6"
 )
 
-readonly GSTREAMER_UGLY_VER="1.26.10-1ppa1~noble1"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_UGLY_VER="1.28.2-1ppa1~resolute1"
+		;;
+	*)
+		readonly GSTREAMER_UGLY_VER="1.26.10-1ppa1~noble1"
+		;;
+esac
 readonly GSTREAMER_UGLY_PACKAGES=(
 	"gstreamer1.0-plugins-ugly"
 )
 
-readonly GSTREAMER_RTSP_VER="1.26.5-1ppa1~noble2"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly GSTREAMER_RTSP_VER="1.28.2-1ppa1~resolute1"
+		;;
+	*)
+		readonly GSTREAMER_RTSP_VER="1.26.5-1ppa1~noble2"
+		;;
+esac
 readonly GSTREAMER_RTSP_PACKAGES=(
 	"gir1.2-gst-rtsp-server-1.0"
 	"gstreamer1.0-rtsp"
@@ -148,38 +309,75 @@ readonly GSTREAMER_RTSP_PACKAGES=(
 	"libgstrtspserver-1.0-dev"
 )
 
-readonly FFMPEG_VER="7:8.0.0-1ppa1~noble1"
-readonly FFMPEG_LIB_VER="7:8.0.0-1ppa1~noble1"
-readonly FFMPEG_PACKAGES=(
-	"ffmpeg"
-	"libavcodec-dev"
-	"libavcodec-extra62"
-	"libavcodec-extra"
-	"libavdevice-dev"
-	"libavdevice62"
-	"libavfilter-dev"
-	"libavfilter-extra11"
-	"libavfilter-extra"
-	"libavformat-dev"
-	"libavformat-extra62"
-	"libavformat-extra"
-	"libavutil-dev"
-	"libavutil60"
-	"libswresample-dev"
-	"libswresample6"
-	"libswscale-dev"
-	"libswscale9"
-)
-
-readonly FFMPEG_LIBRARY_PACKAGES=(
-	"libavcodec-extra62"
-	"libavdevice62"
-	"libavfilter-extra11"
-	"libavformat-extra62"
-	"libavutil60"
-	"libswresample6"
-	"libswscale9"
-)
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly FFMPEG_VER="7:9.0.1-1ppa1~resolute1"
+		readonly FFMPEG_LIB_VER="7:9.0.1-1ppa1~resolute1"
+		# ffmpeg 9.x bumped several library sonames vs. the noble 8.x build.
+		readonly FFMPEG_PACKAGES=(
+			"ffmpeg"
+			"libavcodec-dev"
+			"libavcodec-extra63"
+			"libavcodec-extra"
+			"libavdevice-dev"
+			"libavdevice63"
+			"libavfilter-dev"
+			"libavfilter-extra12"
+			"libavfilter-extra"
+			"libavformat-dev"
+			"libavformat-extra63"
+			"libavformat-extra"
+			"libavutil-dev"
+			"libavutil61"
+			"libswresample-dev"
+			"libswresample7"
+			"libswscale-dev"
+			"libswscale10"
+		)
+		readonly FFMPEG_LIBRARY_PACKAGES=(
+			"libavcodec-extra63"
+			"libavdevice63"
+			"libavfilter-extra12"
+			"libavformat-extra63"
+			"libavutil61"
+			"libswresample7"
+			"libswscale10"
+		)
+		;;
+	*)
+		readonly FFMPEG_VER="7:8.0.0-1ppa1~noble1"
+		readonly FFMPEG_LIB_VER="7:8.0.0-1ppa1~noble1"
+		readonly FFMPEG_PACKAGES=(
+			"ffmpeg"
+			"libavcodec-dev"
+			"libavcodec-extra62"
+			"libavcodec-extra"
+			"libavdevice-dev"
+			"libavdevice62"
+			"libavfilter-dev"
+			"libavfilter-extra11"
+			"libavfilter-extra"
+			"libavformat-dev"
+			"libavformat-extra62"
+			"libavformat-extra"
+			"libavutil-dev"
+			"libavutil60"
+			"libswresample-dev"
+			"libswresample6"
+			"libswscale-dev"
+			"libswscale9"
+		)
+		readonly FFMPEG_LIBRARY_PACKAGES=(
+			"libavcodec-extra62"
+			"libavdevice62"
+			"libavfilter-extra11"
+			"libavformat-extra62"
+			"libavutil60"
+			"libswresample6"
+			"libswscale9"
+		)
+		;;
+esac
 
 readonly EDGE_KERNEL_RELEASE_PATTERN="*6.18-intel*"
 
@@ -203,6 +401,11 @@ parse_baremetal_args() {
 		case "$1" in
 			--proxy)
 				if [[ -n "${2:-}" && "${2:-}" != --* ]]; then
+					if [[ ! "$2" =~ ^https?://[^[:space:]]+$ ]]; then
+						echo "[ERROR] --proxy value must be a valid URL, e.g. http://proxy.example.com:911 (got: $2)" >&2
+						show_usage
+						exit 1
+					fi
 					PROXY_URL="$2"
 					shift 2
 				else
@@ -212,12 +415,7 @@ parse_baremetal_args() {
 				fi
 				;;
 			--edge)
-				if [[ "$PACKAGE_SOURCE_EXPLICIT" == true && "$PACKAGE_SOURCE" != "edge" ]]; then
-					echo "[ERROR] --edge and --internal cannot be used together" >&2
-					exit 1
-				fi
 				PACKAGE_SOURCE="edge"
-				PACKAGE_SOURCE_EXPLICIT=true
 				shift
 				;;
 			--skip-PPA)
@@ -238,6 +436,48 @@ parse_baremetal_args() {
 
 }
 
+persist_env_vars_to_etc_environment() {
+	# Usage: persist_env_vars_to_etc_environment KEY1 VALUE1 [KEY2 VALUE2 ...]
+	# Replaces (or appends) KEY=VALUE lines in /etc/environment via a
+	# filter-and-atomic-rename, instead of `sed -i` string interpolation,
+	# so values containing sed-special characters (|, &, \) can never
+	# corrupt the file or break the substitution.
+	local env_file="/etc/environment"
+	local tmp_file
+
+	tmp_file="$(mktemp "${env_file}.XXXXXX")" || {
+		log_error "Failed to create temp file for $env_file update"
+		return 1
+	}
+
+	if [[ -f "$env_file" ]]; then
+		cp -p "$env_file" "$tmp_file" || {
+			log_error "Failed to stage $env_file for update"
+			rm -f "$tmp_file"
+			return 1
+		}
+	fi
+
+	local key value
+	while [[ $# -gt 0 ]]; do
+		key="$1"
+		value="$2"
+		shift 2
+
+		if grep -q "^${key}=" "$tmp_file" 2>/dev/null; then
+			# grep -v exits 1 (not an error here) when every remaining line
+			# matched and got filtered out, e.g. the file only contained
+			# this key; `|| true` keeps that from tripping `set -e`.
+			grep -v "^${key}=" "$tmp_file" > "${tmp_file}.filtered" || true
+			mv "${tmp_file}.filtered" "$tmp_file"
+		fi
+		echo "${key}=${value}" >> "$tmp_file"
+	done
+
+	chmod 644 "$tmp_file"
+	mv "$tmp_file" "$env_file"
+}
+
 configure_proxy() {
 	if [[ -z "$PROXY_URL" ]]; then
 		return 0
@@ -250,17 +490,18 @@ configure_proxy() {
 	log_info "Exported proxy to current session: $PROXY_URL"
 
 	log_info "Persisting proxy to /etc/environment..."
-	if ! grep -q "^http_proxy=" /etc/environment; then
-		echo "http_proxy=$PROXY_URL" | tee -a /etc/environment > /dev/null
-	else
-		sed -i "s|^http_proxy=.*|http_proxy=$PROXY_URL|" /etc/environment
+	local proxy_url_for_file="$PROXY_URL"
+	if [[ "$PROXY_URL" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*://).*@([^@[:space:]]+)$ ]]; then
+		proxy_url_for_file="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+		log_warning "Proxy URL contains embedded credentials; persisting a credential-stripped value to /etc/environment (world-readable). Full credentials remain active for this session only."
 	fi
 
-	if ! grep -q "^https_proxy=" /etc/environment; then
-		echo "https_proxy=$PROXY_URL" | tee -a /etc/environment > /dev/null
-	else
-		sed -i "s|^https_proxy=.*|https_proxy=$PROXY_URL|" /etc/environment
-	fi
+	persist_env_vars_to_etc_environment \
+		"http_proxy" "$proxy_url_for_file" \
+		"https_proxy" "$proxy_url_for_file" || {
+		log_error "Failed to persist proxy settings to /etc/environment"
+		return 1
+	}
 
 	log_success "Proxy persisted to /etc/environment for system-wide use"
 }
@@ -314,7 +555,14 @@ install_package_group() {
 	done
 
 	log_step "Installing $group_name packages"
-	DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "${install_targets[@]}"
+	if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "${install_targets[@]}"; then
+		# A single dpkg conflict here (e.g. an unreplaced legacy package) leaves
+		# the database half-configured and would otherwise abort the whole run
+		# under set -e; repair and retry once before giving up.
+		log_warning "Install of $group_name packages failed; attempting dpkg state repair and retry"
+		repair_apt_state_if_needed
+		DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "${install_targets[@]}"
+	fi
 	log_success "Installed $group_name packages"
 }
 
@@ -325,8 +573,27 @@ install_baremetal_packages() {
 	install_package_group "LibVA Utils" "$LIBVA_UTILS_VER" "${LIBVA_UTILS_PACKAGES[@]}"
 	install_package_group "Mesa" "$MESA_VER" "${MESA_PACKAGES[@]}"
 	install_package_group "Media Driver Non-Free" "$MEDIA_DRIVER_NON_FREE_VER" "${MEDIA_DRIVER_NON_FREE_PACKAGES[@]}"
-	install_package_group "Wayland" "$WAYLAND_VER" "${WAYLAND_PACKAGES[@]}"
-	install_package_group "Weston" "$WESTON_VER" "${WESTON_PACKAGES[@]}"
+	case "$UBUNTU_CODENAME" in
+		resolute)
+			# Wayland/Weston are upstream (Canonical) components, not
+			# Intel-authored packages, so they are not carried in the
+			# Intel PPA for resolute; use the Ubuntu archive's own
+			# packages instead.
+			install_packages_from_default_archive "Wayland" "${WAYLAND_PACKAGES[@]}"
+			install_packages_from_default_archive "Weston" "${WESTON_PACKAGES[@]}"
+			;;
+		*)
+			install_package_group "Wayland" "$WAYLAND_VER" "${WAYLAND_PACKAGES[@]}"
+			install_package_group "Weston" "$WESTON_VER" "${WESTON_PACKAGES[@]}"
+			;;
+	esac
+	if [[ "$UBUNTU_CODENAME" == "resolute" ]] && dpkg -l onevpl-tools 2>/dev/null | grep -q "^ii"; then
+		# libvpl-examples (installed below) replaces onevpl-tools on resolute
+		# and ships the conflicting /usr/bin/01_transition_vpl without a
+		# dpkg Conflicts/Replaces against it, so remove the stale package first.
+		log_warning "Removing legacy onevpl-tools package (superseded by libvpl-examples on resolute)"
+		apt-get remove -y onevpl-tools
+	fi
 	install_package_group "LibVPL" "$LIBVPL_VER" "${LIBVPL_PACKAGES[@]}"
 	install_package_group "LibVPL Tools" "$LIBVPL_TOOLS_VER" "${LIBVPL_TOOL_PACKAGES[@]}"
 	install_package_group "LibMFX" "$LIBMFX_VER" "${LIBMFX_PACKAGES[@]}"
@@ -338,7 +605,15 @@ install_baremetal_packages() {
 	install_package_group "GStreamer RTSP" "$GSTREAMER_RTSP_VER" "${GSTREAMER_RTSP_PACKAGES[@]}"
 	install_package_group "FFmpeg" "$FFMPEG_VER" "${FFMPEG_PACKAGES[@]}"
 	install_package_group "FFmpeg Libraries" "$FFMPEG_LIB_VER" "${FFMPEG_LIBRARY_PACKAGES[@]}"
-	install_package_group "Linux Firmware" "$LINUX_FIRMWARE_VER" "${LINUX_FIRMWARE_PACKAGES[@]}"
+	case "$UBUNTU_CODENAME" in
+		resolute)
+			install_package_group "Linux Firmware Intel Graphics" "$LINUX_FIRMWARE_INTEL_GRAPHICS_VER" "${LINUX_FIRMWARE_INTEL_GRAPHICS_PACKAGES[@]}"
+			install_package_group "Linux Firmware Intel Wireless" "$LINUX_FIRMWARE_INTEL_WIRELESS_VER" "${LINUX_FIRMWARE_INTEL_WIRELESS_PACKAGES[@]}"
+			;;
+		*)
+			install_package_group "Linux Firmware" "$LINUX_FIRMWARE_VER" "${LINUX_FIRMWARE_PACKAGES[@]}"
+			;;
+	esac
 }
 
 fix_mesa_profile_script() {
@@ -354,9 +629,39 @@ fix_mesa_profile_script() {
 }
 
 verify_baremetal_packages() {
+	local -a linux_firmware_groups
+	case "$UBUNTU_CODENAME" in
+		resolute)
+			linux_firmware_groups=(
+				--group "$LINUX_FIRMWARE_INTEL_GRAPHICS_VER" -- "${LINUX_FIRMWARE_INTEL_GRAPHICS_PACKAGES[@]}"
+				--group "$LINUX_FIRMWARE_INTEL_WIRELESS_VER" -- "${LINUX_FIRMWARE_INTEL_WIRELESS_PACKAGES[@]}"
+			)
+			;;
+		*)
+			linux_firmware_groups=(
+				--group "$LINUX_FIRMWARE_VER" -- "${LINUX_FIRMWARE_PACKAGES[@]}"
+			)
+			;;
+	esac
+
+	local -a wayland_weston_groups=()
+	case "$UBUNTU_CODENAME" in
+		resolute)
+			# Verified separately below (installed from the default archive,
+			# not pinned to the Intel PPA, so no --group entry here).
+			verify_packages_installed "Wayland" "${WAYLAND_PACKAGES[@]}"
+			verify_packages_installed "Weston" "${WESTON_PACKAGES[@]}"
+			;;
+		*)
+			wayland_weston_groups=(
+				--group "$WAYLAND_VER" -- "${WAYLAND_PACKAGES[@]}"
+				--group "$WESTON_VER" -- "${WESTON_PACKAGES[@]}"
+			)
+			;;
+	esac
+
 	bash "$COMMON_HELPER" --invoke verify-component-packages-by-groups "$PPA_NAME" "-" "-" "-" \
-		--group "$WAYLAND_VER" -- "${WAYLAND_PACKAGES[@]}" \
-		--group "$WESTON_VER" -- "${WESTON_PACKAGES[@]}" \
+		"${wayland_weston_groups[@]}" \
 		--group "$GMMLIB_VER" -- "${GMMLIB_PACKAGES[@]}" \
 		--group "$LIBVA_VER" -- "${LIBVA_PACKAGES[@]}" \
 		--group "$LIBVA_UTILS_VER" -- "${LIBVA_UTILS_PACKAGES[@]}" \
@@ -373,7 +678,7 @@ verify_baremetal_packages() {
 		--group "$GSTREAMER_RTSP_VER" -- "${GSTREAMER_RTSP_PACKAGES[@]}" \
 		--group "$FFMPEG_VER" -- "${FFMPEG_PACKAGES[@]}" \
 		--group "$FFMPEG_LIB_VER" -- "${FFMPEG_LIBRARY_PACKAGES[@]}" \
-		--group "$LINUX_FIRMWARE_VER" -- "${LINUX_FIRMWARE_PACKAGES[@]}"
+		"${linux_firmware_groups[@]}"
 }
 
 overwrite_bmg_gfx_firmware() {
@@ -433,16 +738,15 @@ update_edge_kernel_initramfs() {
 }
 
 main() {
-	if [[ ! -f "$COMMON_HELPER" ]]; then
-		echo "[ERROR] Common helper not found: $COMMON_HELPER" >&2
-		exit 1
-	fi
-
-	# shellcheck source=installer/components/common-helper.sh
-	# shellcheck disable=SC1091
-	source "$COMMON_HELPER"
-
 	parse_baremetal_args "$@"
+
+	case "$UBUNTU_CODENAME" in
+		noble|resolute) ;;
+		*)
+			die "Baremetal package versions are not defined for Ubuntu codename '$UBUNTU_CODENAME'. Supported: noble, resolute."
+			;;
+	esac
+
 	ppa_configure_component_context "$PACKAGE_SOURCE" "$COMMON_HELPER"
 	bash "$COMMON_HELPER" --invoke check-root
 

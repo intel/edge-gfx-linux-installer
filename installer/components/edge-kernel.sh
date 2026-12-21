@@ -34,11 +34,33 @@ fi
 
 eval "$(bash "$COMMON_PIN_HELPER" --invoke init-component-context "$COMMON_PIN_HELPER" "$@")"
 
+case "$UBUNTU_CODENAME" in
+	noble|resolute) ;;
+	*)
+		die "Intel kernel versions are not defined for Ubuntu codename '$UBUNTU_CODENAME'. Supported: noble, resolute."
+		;;
+esac
+
 # Target Intel kernel train.
-readonly EDGE_KERNEL_VERSION="260713t060441z-r2"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly EDGE_KERNEL_VERSION="261009t084818z-resolute1"
+		;;
+	*)
+		readonly EDGE_KERNEL_VERSION="260903t031657z-r2"
+		;;
+esac
 # Candidate package names for apt-based installation. Some repos publish
 # meta-package names while others publish direct image/header names.
+# NOTE: this array must stay declared at column 0 (no leading whitespace)
+# and unconditional (not inside a case/if block) - setup-dkms.sh's
+# extract_kernel_train() does a column-0-anchored text parse of this exact
+# array to determine the kernel train, independent of running this script.
 readonly EDGE_KERNEL_APT_PACKAGES=(
+	# "linux-intel-6.18"
+	# "linux-image-intel-6.18"
+	# "linux-headers-intel-6.18"
+	# "linux-tools-intel-6.18"
 	"linux-image-6.18-intel"
 	"linux-headers-6.18-intel"
 )

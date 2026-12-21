@@ -34,9 +34,24 @@ fi
 
 eval "$(bash "$COMMON_PIN_HELPER" --invoke init-component-context "$COMMON_PIN_HELPER" "$@")"
 
+case "$UBUNTU_CODENAME" in
+	noble|resolute) ;;
+	*)
+		die "SPICE package versions are not defined for Ubuntu codename '$UBUNTU_CODENAME'. Supported: noble, resolute."
+		;;
+esac
+
 # Preferred SPICE versions
-readonly SPICE_VERSION="0.15.2-1ppa1~noble7"
-readonly SPICE_GTK_VERSION="0.42-1ppa1~noble4"
+case "$UBUNTU_CODENAME" in
+	resolute)
+		readonly SPICE_VERSION="0.16.0-1ppa1~resolute2"
+		readonly SPICE_GTK_VERSION="0.42-1ppa1~resolute2"
+		;;
+	*)
+		readonly SPICE_VERSION="0.15.2-1ppa1~noble7"
+		readonly SPICE_GTK_VERSION="0.42-1ppa1~noble4"
+		;;
+esac
 
 # SPICE package names for installation
 readonly SPICE_PACKAGES=(

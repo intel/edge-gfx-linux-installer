@@ -6,7 +6,7 @@ The Edge Graphics Linux Installer provides an integrated solution for deploying 
 The installer includes automated setup scripts to simplify deployment of Intel® Graphics packages, including optional virtualization components, Edge SR-IOV Toolkit and Edge Gfx DKMS Installer, enabling the custom edge software across supported systems.
 
 ## License
-The Edge Graphics Linux installer is distributed under the MIT [license](license.md).
+The Edge Graphics Linux installer is distributed under the MIT [license](LICENSE.md).
 
 ## Supported Platforms
 
@@ -48,7 +48,7 @@ The Edge Graphics Linux installer is distributed under the MIT [license](license
 ## Clone With Submodules
 
 ```bash
-git clone --recurse-submodules https://github.com/intel-sandbox/edge-gfx-linux-installer.git
+git clone --recurse-submodules https://github.com/intel/edge-gfx-linux-installer.git
 cd edge-gfx-linux-installer
 ```
 

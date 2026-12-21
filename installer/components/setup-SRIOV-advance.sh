@@ -880,7 +880,7 @@ resolve_effective_config() {
 
 # Main function with combined workflow
 main() {
-	log "Starting SRIOV Feature Setup"
+	log "STEP" "Starting SRIOV Feature Setup"
 
 	# Validate system and root privileges
 	check_root
